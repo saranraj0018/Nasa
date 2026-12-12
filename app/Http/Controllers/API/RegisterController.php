@@ -44,7 +44,7 @@ class RegisterController extends Controller
                 'student_id'        => $request['student_id'],
                 'event_id'          => $request['event_id'],
                 'event_schedule_id' => $request['event_schedule_id'],
-            ])->orderByDesc('registered_at')->first();
+            ])->where('status', '!=', '4')->orderByDesc('registered_at')->first();
 
             if ($last) {
                 if (empty($event->duration_months)) {

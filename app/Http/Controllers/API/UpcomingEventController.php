@@ -41,6 +41,7 @@ class UpcomingEventController extends Controller
             ->count();
         $pendingUploads = max(0, $registeredCount - $myUploads->count());
         $paidRegisteredDates = \App\Models\StudentEventRegistration::where('student_id', $student->id)
+                ->where('student_event_registrations.status', '!=', '4') // cancelled ones don't block the date
             ->whereHas('event', function ($q) {
                 $q->where('event_type', 'paid');
             })
@@ -81,30 +82,7 @@ class UpcomingEventController extends Controller
                     is_null($dept->semester) &&
                     (is_null($dept->batch) || $dept->batch == $student->batch);
 
-                $registeredCountQuery = StudentEventRegistration::where('event_schedule_id', $dept->id);
-
-                if ($isCommonFirstYearEvent) {
-
-                    $registeredCountQuery->whereHas('student', function ($q) use ($student) {
-
-                        $q->whereIn('semester', [1, 2]);
-
-                        if (!empty($student->batch)) {
-                            $q->where('batch', $student->batch);
-                        }
-                    });
-                } else {
-
-                    $registeredCountQuery->whereHas('student', function ($q) use ($student) {
-
-                        $q->where('programme_id', $student->programme_id)
-                            ->where('section', $student->section)
-                            ->where('batch', $student->batch)
-                            ->where('semester', $student->semester);
-                    });
-                }
-
-                $registeredCount = $registeredCountQuery->count();
+                $registeredCount = $dept->registeredSeatsFor($student);
                 $availableSeats = max(0, $dept->seat_count - $registeredCount);
 
                 if ($dept->is_reserve_date == 'y') {
@@ -119,11 +97,14 @@ class UpcomingEventController extends Controller
 
                 $deadline = Carbon::parse($event->end_registration);
 
-                $lastRegistration = $event->registrations
+                // Ignore cancelled registrations (status 4); note if the student is
+                // registered for THIS date, so they see "already registered", not a cooldown.
+                $myRegistrations = $event->registrations
                     ->where('student_id', $student->id)
                     ->where('event_id', $dept->event_id)
-                    ->sortByDesc('registered_at')
-                    ->first();
+                    ->where('status', '!=', '4');
+                $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $dept->id);
+                $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
 
                 $cooldownActive = false;
                 $permanentBlock = false;
@@ -150,6 +131,10 @@ class UpcomingEventController extends Controller
                 $eventDate = \Carbon\Carbon::parse($dept->event_date)->toDateString();
                 $paidEventConflict = in_array($eventDate, $paidRegisteredDates);
 
+                if ($registeredForThisDate) {
+                    $permanentBlock = true;
+                    $cooldownActive = false;
+                }
                 $canRegister =
                     !$permanentBlock &&
                     !$cooldownActive &&
@@ -208,27 +193,7 @@ class UpcomingEventController extends Controller
 
     public static function registeredSeatsForSchedule($schedule, $student)
     {
-        $query = StudentEventRegistration::where('event_schedule_id', $schedule->id);
-
-        if (self::isCommonFirstYearSchedule($schedule, $student)) {
-            $query->whereHas('student', function ($studentQuery) use ($student) {
-                $studentQuery->whereIn('semester', [1, 2]);
-
-                if (!empty($student->batch)) {
-                    $studentQuery->where('batch', $student->batch);
-                }
-            });
-
-            return $query->count();
-        }
-
-        return $query->whereHas('student', function ($studentQuery) use ($student) {
-            $studentQuery
-                ->where('programme_id', $student->programme_id)
-                ->where('section', $student->section)
-                ->where('batch', $student->batch)
-                ->where('semester', $student->semester);
-        })->count();
+        return $schedule->registeredSeatsFor($student);
     }
 
     public static function isCommonFirstYearSchedule($schedule, $student)

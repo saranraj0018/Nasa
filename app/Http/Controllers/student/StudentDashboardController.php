@@ -108,31 +108,8 @@ class StudentDashboardController extends Controller
                 $query->where('publish', 1)
                     ->where('is_active', 'y');
             })->where('student_id', $student->id)->get();
-        $this->data['config_credit'] = CreditPoint::where('semester', $student->semester)->first();
-
-        $earnedCredits = StudentEventRegistration::with('event')->where('student_id', $student->id)
-            ->whereNotNull('grade')
-            ->whereHas('event', function ($query) {
-                $query->where('publish', 1)
-                    ->where('is_active', 'y');
-            })
-            ->where('grade', '!=', 'd')
-            ->whereHas('get_event_schedule', function ($q) use ($student) {
-                $q->matchesStudent($student);
-            })
-            ->with('get_event_schedule:id,credit_points')
-            ->get()
-            ->sum(function ($reg) {
-                return $reg->get_event_schedule->credit_points ?? 0;
-            });
-
-        if ($earnedCredits > 4) {
-            $earned = 4;
-        } else {
-            $earned =  $earnedCredits;
-        }
-        $this->data['earned_credit'] = $earned;
-        $this->data['pending_credit'] =  $this->data['config_credit']?->credit_points - $earned;
+        // Scheduled credits vs. graded (completed) credits; see StudentCreditService.
+        $this->data['credits'] = \App\Services\StudentCreditService::summary($student);
         return view('student.student_dashboard')->with($this->data);
     }
 }

@@ -88,12 +88,14 @@ class AssignGradeController extends Controller
                 );
 
                 if ($schedule) {
-                    $this->data['registrations'] = StudentAttendance::with('student.get_department', 'student.get_programme')
-                        ->where('event_id', $eventId)
-                        ->where('event_schedule_id', $schedule->id)
-                        ->whereNotNull('entry_time')
-                        ->whereNotNull('exit_time')
-                        ->get();
+                    $this->data['registrations'] = $this->onlyScheduleStudents(
+                        StudentAttendance::with('student.get_department', 'student.get_programme')
+                            ->where('event_id', $eventId)
+                            ->where('event_schedule_id', $schedule->id)
+                            ->whereNotNull('entry_time')
+                            ->whereNotNull('exit_time'),
+                        $schedule
+                    )->get();
                 }
             }
         }

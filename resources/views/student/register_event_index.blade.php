@@ -52,6 +52,7 @@
         </div>
           @php
             $paidRegisteredDates = \App\Models\StudentEventRegistration::where('student_id', $studentId)
+                ->where('student_event_registrations.status', '!=', '4') // cancelled ones don't block the date
                  ->whereHas('event', function ($q) {
                    $q->where('event_type', 'paid');
                   })
@@ -78,29 +79,7 @@
                                 is_null($department->semester) &&
                                 (is_null($department->batch) || $department->batch == $student->batch);
 
-                            $registeredCountQuery = \App\Models\StudentEventRegistration::where(
-                                'event_schedule_id',
-                                $department->id,
-                            );
-
-                            if ($isCommonFirstYearEvent) {
-                                $registeredCountQuery->whereHas('student', function ($query) {
-                                    $query->whereIn('semester', [1, 2]);
-                                    if (!empty($student->batch)) {
-                                        $query->where('batch', $student->batch);
-                                    }
-                                });
-                            } else {
-                                $registeredCountQuery->whereHas('student', function ($query) use ($student) {
-                                    $query
-                                        ->where('programme_id', $student->programme_id)
-                                        ->where('section', $student->section)
-                                        ->where('batch', $student->batch)
-                                        ->where('semester', $student->semester);
-                                });
-                            }
-
-                            $registeredCount = $registeredCountQuery->count();
+                            $registeredCount = $department->registeredSeatsFor($student);
                             if ($department->is_reserve_date == 'y') {
                                 $start_time = $event->reserve_start_time;
                                 $end_time = $event->reserve_end_time;
@@ -110,11 +89,14 @@
                             }
                             $availableSeats = max(0, $department->seat_count - $registeredCount);
                             $deadline = \Carbon\Carbon::parse($event->end_registration);
-                            $lastRegistration = $event->registrations
+                            // Ignore cancelled registrations (status 4); note if the student is
+                            // registered for THIS date, so they see "already registered", not a cooldown.
+                            $myRegistrations = $event->registrations
                                 ->where('student_id', $studentId)
                                 ->where('event_id', $department->event_id)
-                                ->sortByDesc('registered_at')
-                                ->first();
+                                ->where('status', '!=', '4');
+                            $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $department->id);
+                            $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
                             $cooldownActive = false;
                             $permanentBlock = false;
                             $nextAllowedDate = null;
@@ -138,6 +120,10 @@
 
                             $eventDate = \Carbon\Carbon::parse($department->event_date)->toDateString();
                             $paidEventConflict = in_array($eventDate, $paidRegisteredDates);
+                            if ($registeredForThisDate) {
+                                $permanentBlock = true;
+                                $cooldownActive = false;
+                            }
                             $canRegister =
                                 !$permanentBlock &&
                                 !$cooldownActive &&
@@ -260,29 +246,7 @@
                                 is_null($department->section) &&
                                 (is_null($department->batch) || $department->batch == $student->batch) &&
                                 is_null($department->semester);
-                            $registeredCountQuery = \App\Models\StudentEventRegistration::where(
-                                'event_schedule_id',
-                                $department->id,
-                            );
-
-                            if ($isCommonFirstYearEvent) {
-                                $registeredCountQuery->whereHas('student', function ($query) {
-                                    $query->whereIn('semester', [1, 2]);
-                                    if (!empty($student->batch)) {
-                                        $query->where('batch', $student->batch);
-                                    }
-                                });
-                            } else {
-                                $registeredCountQuery->whereHas('student', function ($query) use ($student) {
-                                    $query
-                                        ->where('programme_id', $student->programme_id)
-                                        ->where('section', $student->section)
-                                        ->where('batch', $student->batch)
-                                        ->where('semester', $student->semester);
-                                });
-                            }
-
-                            $registeredCount = $registeredCountQuery->count();
+                            $registeredCount = $department->registeredSeatsFor($student);
 
                             if ($department->is_reserve_date == 'y') {
                                 $start_time = $ongoing_event->reserve_start_time;
@@ -293,11 +257,14 @@
                             }
                             $availableSeats = max(0, $department->seat_count - $registeredCount);
                             $deadline = \Carbon\Carbon::parse($ongoing_event->end_registration);
-                            $lastRegistration = $ongoing_event->registrations
+                            // Ignore cancelled registrations (status 4); note if the student is
+                            // registered for THIS date, so they see "already registered", not a cooldown.
+                            $myRegistrations = $ongoing_event->registrations
                                 ->where('student_id', $studentId)
                                 ->where('event_id', $department->event_id)
-                                ->sortByDesc('registered_at')
-                                ->first();
+                                ->where('status', '!=', '4');
+                            $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $department->id);
+                            $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
                             $cooldownActive = false;
                             $permanentBlock = false;
                             $nextAllowedDate = null;
@@ -317,6 +284,10 @@
                             }
                             $eventDate = \Carbon\Carbon::parse($department->event_date)->toDateString();
                             $paidEventConflict = in_array($eventDate, $paidRegisteredDates);
+                            if ($registeredForThisDate) {
+                                $permanentBlock = true;
+                                $cooldownActive = false;
+                            }
                             $canRegister =
                                 !$permanentBlock &&
                                 !$cooldownActive &&

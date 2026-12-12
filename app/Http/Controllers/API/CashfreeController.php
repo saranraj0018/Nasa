@@ -272,7 +272,9 @@ class CashfreeController extends Controller
 
                 $event    = Event::findOrFail($payment->event_id);
                 $schedule = EventSchedule::findOrFail($payment->event_schedule_id);
-                $student  = \App\Models\Student::findOrFail($payment->student_id);
+                // Lock the student row so two parallel requests (e.g. a double tap in
+                // the app) can't both pass the eligibility check and register twice.
+                $student  = \App\Models\Student::whereKey($payment->student_id)->lockForUpdate()->firstOrFail();
 
                 $error = $this->checkEligibility($student, $event, $schedule);
                 if ($error) {
@@ -312,7 +314,7 @@ class CashfreeController extends Controller
             'student_id'        => $student->id,
             'event_id'          => $event->id,
             'event_schedule_id' => $schedule->id,
-        ])->orderBy('registered_at', 'desc')->first();
+        ])->where('status', '!=', '4')->orderBy('registered_at', 'desc')->first();
 
         if ($lastRegistration && (empty($event->duration_months) || $event->duration_months == 0)) {
             return 'You are already registered for this event.';
@@ -325,13 +327,7 @@ class CashfreeController extends Controller
             }
         }
 
-        $registeredCount = StudentEventRegistration::where('event_schedule_id', $schedule->id)
-            ->whereHas('student', function ($query) use ($student) {
-                $query->where('programme_id', $student->programme_id)
-                    ->where('section', $student->section)
-                    ->where('batch', $student->batch)
-                    ->where('semester', $student->semester);
-            })->count();
+        $registeredCount = $schedule->registeredSeatsFor($student);
 
         if ($registeredCount >= $schedule->seat_count) {
             return 'This event seat is already full.';

@@ -99,24 +99,38 @@ class EventSchedule extends Model
      * Count of students already registered for this schedule that
      * compete for the same seats as the given student.
      */
+    /**
+     * Seats taken on this schedule by the student's class: each student is
+     * counted once (the mobile app created duplicate rows) and cancelled
+     * registrations (status 4) free their seat.
+     */
     public function registeredSeatsFor($student): int
     {
-        $query = StudentEventRegistration::where('event_schedule_id', $this->id);
+        $query = StudentEventRegistration::where('event_schedule_id', $this->id)
+            ->where('status', '!=', '4');
 
         if ($this->isCommonFirstYearSchedule($student)) {
-            return $query->whereHas('student', function ($q) use ($student) {
+            $query->whereHas('student', function ($q) use ($student) {
                 $q->whereIn('semester', ['1', '2']);
                 if (!empty($student->batch)) {
                     $q->where('batch', $student->batch);
                 }
-            })->count();
+            });
+        } else {
+            $query->whereHas('student', function ($q) use ($student) {
+                $q->where('programme_id', $student->programme_id)
+                    ->where('section', $student->section)
+                    ->where('batch', $student->batch)
+                    ->where('semester', $student->semester);
+            });
         }
 
-        return $query->whereHas('student', function ($q) use ($student) {
-            $q->where('programme_id', $student->programme_id)
-                ->where('section', $student->section)
-                ->where('batch', $student->batch)
-                ->where('semester', $student->semester);
-        })->count();
+        return (int) $query->distinct()->count('student_id');
+    }
+
+    /** Seats still free for the student's class, never below zero. */
+    public function availableSeatsFor($student): int
+    {
+        return max(0, (int) $this->seat_count - $this->registeredSeatsFor($student));
     }
 }

@@ -89,15 +89,18 @@ class StudentAttendanceController extends Controller
                 );
 
                 if (!empty($schedule)) {
-                    $this->data['attendance_entry'] = StudentAttendance::where('event_id', $eventId)
-                        ->where('event_schedule_id', $schedule->id)
-                        ->get();
+                    $this->data['attendance_entry'] = $this->onlyScheduleStudents(
+                        StudentAttendance::where('event_id', $eventId)
+                            ->where('event_schedule_id', $schedule->id),
+                        $schedule
+                    )->get();
 
-                    $this->data['registeredStudents'] =
+                    $this->data['registeredStudents'] = $this->onlyScheduleStudents(
                         StudentEventRegistration::with('student.get_department', 'student.get_programme')
-                        ->where('event_id', $eventId)
-                        ->where('event_schedule_id', $schedule->id)
-                        ->get();
+                            ->where('event_id', $eventId)
+                            ->where('event_schedule_id', $schedule->id),
+                        $schedule
+                    )->get();
                 }
             }
         }

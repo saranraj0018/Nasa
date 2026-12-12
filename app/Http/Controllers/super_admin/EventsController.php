@@ -10,6 +10,7 @@ use App\Models\Event;
 use App\Models\EventSchedule;
 use App\Models\Faculty;
 use App\Models\Programme;
+use App\Models\StudentEventRegistration;
 use App\Models\Tasks;
 use Carbon\Carbon;
 use Exception;
@@ -267,6 +268,7 @@ class EventsController extends Controller
             // A semester's credits are capped (Credit Point Assign). Block rows that
             // would give a programme/section/batch more credit than the semester needs.
             $this->assertSemesterCreditLimit($request->departments, $request['event_id'] ?? null);
+            $this->assertRegisteredSchedulesKeepClass($request->departments, $request['event_id'] ?? null);
 
             $isNewEvent = empty($request['event_id']);
             if (!$isNewEvent) {
@@ -400,6 +402,59 @@ class EventsController extends Controller
      *   it is checked against the batch that already has the most credits.
      * - No limit applies when the semester has no Credit Point Assign entry.
      */
+    /**
+     * Students' registrations, attendance and grades are tied to a schedule row.
+     * Re-pointing a row that already has registrations at a different class (or
+     * deleting it) would move those students' history under the wrong class, so
+     * block it before anything is saved; the admin should add a new row instead.
+     */
+    private function assertRegisteredSchedulesKeepClass(array $rows, $eventId = null): void
+    {
+        if (empty($eventId)) {
+            return;
+        }
+
+        $existing = EventSchedule::where('event_id', $eventId)->get()->keyBy('id');
+        $registeredIds = StudentEventRegistration::whereIn('event_schedule_id', $existing->keys())
+            ->where('status', '!=', '4')
+            ->distinct()
+            ->pluck('event_schedule_id')
+            ->flip();
+
+        $submitted = collect($rows)->keyBy(fn ($row) => (string) ($row['schedule_id'] ?? ''));
+
+        foreach ($existing as $id => $schedule) {
+            if (!$registeredIds->has($id)) {
+                continue;
+            }
+
+            $date = Carbon::parse($schedule->event_date)->format('d M Y');
+            $row = $submitted->get((string) $id);
+
+            if (!$row) {
+                throw new Exception("The schedule dated {$date} already has student registrations, so it cannot be removed.");
+            }
+
+            $isSpecific = ($row['scope'] ?? null) === 'specific';
+            $newProgramme = $isSpecific ? ($row['programme_id'] ?? null) : null;
+            $newSection = $isSpecific ? ($row['section'] ?? null) : null;
+            $newBatch = ($isSpecific && !empty($row['batch'])) ? $row['batch'] : null;
+            $newSemester = $isSpecific ? ($row['semester'] ?? null) : null;
+
+            $classChanged = (string) $schedule->programme_id !== (string) $newProgramme
+                || strtolower((string) $schedule->section) !== strtolower((string) $newSection)
+                || (string) $schedule->batch !== (string) $newBatch
+                || (string) $schedule->semester !== (string) $newSemester;
+
+            if ($classChanged) {
+                throw new Exception(
+                    "The schedule dated {$date} already has student registrations, so its programme, section,"
+                    . ' batch or semester cannot be changed. Add a new schedule row for the other class instead.'
+                );
+            }
+        }
+    }
+
     private function assertSemesterCreditLimit(array $rows, $eventId = null): void
     {
         $groups = [];

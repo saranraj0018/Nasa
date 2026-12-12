@@ -50,6 +50,7 @@ class OngoingEventController extends Controller
             ->whereHas('event', fn($q) => $q->where('publish', 1)->where('is_active', 'y'))
             ->get();
         $paidRegisteredDates = \App\Models\StudentEventRegistration::where('student_id', $student->id)
+                ->where('student_event_registrations.status', '!=', '4') // cancelled ones don't block the date
             ->whereHas('event', function ($q) {
                 $q->where('event_type', 'paid');
             })
@@ -87,24 +88,7 @@ class OngoingEventController extends Controller
                     is_null($dept->section) &&
                     is_null($dept->semester) &&
                     (is_null($dept->batch) || $dept->batch == $student->batch);
-                $registeredCountQuery = StudentEventRegistration::where('event_schedule_id', $dept->id);
-                if ($isCommonFirstYearEvent) {
-                    $registeredCountQuery->whereHas('student', function ($q) use ($student) {
-                        $q->whereIn('semester', [1, 2]);
-                        if (!empty($student->batch)) {
-                            $q->where('batch', $student->batch);
-                        }
-                    });
-                } else {
-                    $registeredCountQuery->whereHas('student', function ($q) use ($student) {
-                        $q->where('programme_id', $student->programme_id)
-                            ->where('section', $student->section)
-                            ->where('batch', $student->batch)
-                            ->where('semester', $student->semester);
-                    });
-                }
-
-                $registeredCount = $registeredCountQuery->count();
+                $registeredCount = $dept->registeredSeatsFor($student);
                 $availableSeats  = max(0, $dept->seat_count - $registeredCount);
 
                 // Time
@@ -118,11 +102,14 @@ class OngoingEventController extends Controller
 
                 // Registration eligibility
                 $deadline         = Carbon::parse($event->end_registration);
-                $lastRegistration = $event->registrations
+                // Ignore cancelled registrations (status 4); note if the student is
+                // registered for THIS date, so they see "already registered", not a cooldown.
+                $myRegistrations = $event->registrations
                     ->where('student_id', $student->id)
                     ->where('event_id', $dept->event_id)
-                    ->sortByDesc('registered_at')
-                    ->first();
+                    ->where('status', '!=', '4');
+                $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $dept->id);
+                $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
                 $cooldownActive  = false;
                 $permanentBlock  = false;
                 $nextAllowedDate = null;
@@ -138,6 +125,11 @@ class OngoingEventController extends Controller
                             $cooldownActive = true;
                         }
                     }
+                }
+
+                if ($registeredForThisDate) {
+                    $permanentBlock = true;
+                    $cooldownActive = false;
                 }
 
                 $eventDate = \Carbon\Carbon::parse($dept->event_date)->toDateString();

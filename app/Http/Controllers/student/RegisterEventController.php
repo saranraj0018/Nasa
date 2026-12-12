@@ -123,6 +123,7 @@ class RegisterEventController extends Controller
                 'event_id'   => $event->id,
                 'event_schedule_id' => $schedule->id
             ])
+                ->where('status', '!=', '4') // a cancelled registration doesn't block
                 ->orderBy('registered_at', 'desc')
                 ->first();
             if ($lastRegistration && (empty($event->duration_months) || $event->duration_months == 0)) {

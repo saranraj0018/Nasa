@@ -36,6 +36,7 @@ class StudentHomeController extends Controller
             ->whereHas('event', fn($q) => $q->where('publish', 1)->where('is_active', 'y'))
             ->get();
         $paidRegisteredDates = StudentEventRegistration::where('student_id', $student->id)
+                ->where('student_event_registrations.status', '!=', '4') // cancelled ones don't block the date
             ->whereHas('event', function ($q) {
                 $q->where('event_type', 'paid');
             })
@@ -84,11 +85,14 @@ class StudentHomeController extends Controller
 
                 $deadline = Carbon::parse($event->end_registration);
 
-                $lastRegistration = $event->registrations
+                // Ignore cancelled registrations (status 4); note if the student is
+                // registered for THIS date, so they see "already registered", not a cooldown.
+                $myRegistrations = $event->registrations
                     ->where('student_id', $student->id)
                     ->where('event_id', $dept->event_id)
-                    ->sortByDesc('registered_at')
-                    ->first();
+                    ->where('status', '!=', '4');
+                $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $dept->id);
+                $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
 
                 $cooldownActive = false;
                 $permanentBlock = false;
@@ -113,6 +117,10 @@ class StudentHomeController extends Controller
                 }
                 $eventDate = \Carbon\Carbon::parse($dept->event_date)->toDateString();
                 $paidEventConflict = in_array($eventDate, $paidRegisteredDates);
+                if ($registeredForThisDate) {
+                    $permanentBlock = true;
+                    $cooldownActive = false;
+                }
                 $canRegister =
                     !$permanentBlock &&
                     !$cooldownActive &&
@@ -196,11 +204,14 @@ class StudentHomeController extends Controller
 
                 // Registration eligibility
                 $deadline         = Carbon::parse($event->end_registration);
-                $lastRegistration = $event->registrations
+                // Ignore cancelled registrations (status 4); note if the student is
+                // registered for THIS date, so they see "already registered", not a cooldown.
+                $myRegistrations = $event->registrations
                     ->where('student_id', $student->id)
                     ->where('event_id', $dept->event_id)
-                    ->sortByDesc('registered_at')
-                    ->first();
+                    ->where('status', '!=', '4');
+                $registeredForThisDate = $myRegistrations->firstWhere('event_schedule_id', $dept->id);
+                $lastRegistration = $myRegistrations->sortByDesc('registered_at')->first();
 
                 $cooldownActive  = false;
                 $permanentBlock  = false;
@@ -220,6 +231,10 @@ class StudentHomeController extends Controller
                 }
                 $eventDate = \Carbon\Carbon::parse($dept->event_date)->toDateString();
                 $paidEventConflict = in_array($eventDate, $paidRegisteredDates);
+                if ($registeredForThisDate) {
+                    $permanentBlock = true;
+                    $cooldownActive = false;
+                }
                 $canRegister =
                     !$permanentBlock &&
                     !$cooldownActive &&
@@ -320,14 +335,10 @@ class StudentHomeController extends Controller
             })
             ->filter()
             ->values();
-        $earnedCredits = StudentEventRegistration::with('get_event_schedule')
-            ->where('student_id', $student->id)
-            ->whereNotNull('grade')
-            ->whereRaw('LOWER(grade) != ?', ['d'])
-            ->get()
-            ->sum(fn($item) => $item->get_event_schedule->credit_points ?? 0);
-        $earned = min($earnedCredits, 4);
-        $pending = max(0, ($configCredit?->credit_points ?? 0) - $earned);
+        // Same numbers as the web dashboard: scheduled vs. graded credits.
+        $credits = \App\Services\StudentCreditService::summary($student);
+        $earned = $credits['earned'];
+        $pending = $credits['pending'];
         $readStatus = Notification::where([
             'student_id' => $student->id,
             'role' => 2,
@@ -350,7 +361,8 @@ class StudentHomeController extends Controller
             'register_events' => count($registered_count),
             'completed' => $completedCount,
             'certification_earned' => $certificateEarned,
-            'credit' => $configCredit?->credit_points ?? 0,
+            'credit' => $credits['scheduled'],                 // total credits of scheduled events
+            'required_credit' => $configCredit?->credit_points ?? 0, // semester requirement (Credit Point Assign)
             'earned' => $earned,
             'pending' => $pending,
             'data' => [
@@ -386,27 +398,7 @@ class StudentHomeController extends Controller
 
     private function registeredSeatsForSchedule($schedule, $student)
     {
-        $query = StudentEventRegistration::where('event_schedule_id', $schedule->id);
-
-        if ($this->isCommonFirstYearSchedule($schedule, $student)) {
-            $query->whereHas('student', function ($studentQuery) use ($student) {
-                $studentQuery->whereIn('semester', [1, 2]);
-
-                if (!empty($student->batch)) {
-                    $studentQuery->where('batch', $student->batch);
-                }
-            });
-
-            return $query->count();
-        }
-
-        return $query->whereHas('student', function ($studentQuery) use ($student) {
-            $studentQuery
-                ->where('programme_id', $student->programme_id)
-                ->where('section', $student->section)
-                ->where('batch', $student->batch)
-                ->where('semester', $student->semester);
-        })->count();
+        return $schedule->registeredSeatsFor($student);
     }
 
     private function isCommonFirstYearSchedule($schedule, $student)
